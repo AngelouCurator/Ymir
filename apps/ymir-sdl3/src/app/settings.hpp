@@ -154,6 +154,10 @@ struct Settings {
 
         bool checkForUpdates;
         bool includeNightlyBuilds;
+
+        bool autoSave;
+        int autoSaveInterval;
+        int autoSaveMaxMb;
     } general;
 
     struct GUI {
@@ -164,6 +168,7 @@ struct Settings {
 
         bool rememberWindowGeometry;
         bool showMessages;
+        bool showFullPathInMessages;
         bool showFrameRateOSD;
         FrameRateOSDPosition frameRateOSDPosition;
         bool showSpeedIndicatorForAllSpeeds;

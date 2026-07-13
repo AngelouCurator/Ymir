@@ -83,6 +83,14 @@ void GUISettingsView::Display() {
         "When enabled, notification messages are displayed on the top-left corner of the window.",
         m_context.displayScale);
 
+    ImGui::Indent();
+    MakeDirty(ImGui::Checkbox("Show full path in messages", &settings.showFullPathInMessages));
+    widgets::ExplanationTooltip(
+        "When enabled, messages will show the full path for files.\n"
+        "When disabled, only the filename is shown.",
+        m_context.displayScale);
+    ImGui::Unindent();
+
     const bool isPAL = m_context.settings.system.videoStandard.Get() == ymir::core::config::sys::VideoStandard::PAL;
 
     MakeDirty(ImGui::Checkbox("Show frame rate", &settings.showFrameRateOSD));

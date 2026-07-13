@@ -673,10 +673,15 @@ void Settings::ResetToDefaults() {
     general.checkForUpdates = false;
     general.includeNightlyBuilds = false;
 
+    general.autoSave = false;
+    general.autoSaveInterval = 300;
+    general.autoSaveMaxMb = 100;
+
     gui.overrideUIScale = false;
     gui.uiScale = 1.0;
     gui.rememberWindowGeometry = true;
     gui.showMessages = true;
+    gui.showFullPathInMessages = false;
     gui.showFrameRateOSD = false;
     gui.frameRateOSDPosition = GUI::FrameRateOSDPosition::TopRight;
     gui.showSpeedIndicatorForAllSpeeds = false;
@@ -842,7 +847,13 @@ SettingsLoadResult Settings::Load(const std::filesystem::path &path) {
         Parse(tblGeneral, "CheckForUpdates", general.checkForUpdates);
         Parse(tblGeneral, "IncludeNightlyBuilds", general.includeNightlyBuilds);
 
+        Parse(tblGeneral, "AutoSave", general.autoSave);
+        Parse(tblGeneral, "AutoSaveInterval", general.autoSaveInterval);
+        Parse(tblGeneral, "AutoSaveMaxMb", general.autoSaveMaxMb);
+
         general.screenshotScale = std::clamp(general.screenshotScale, 1, 4);
+        general.autoSaveInterval = std::clamp(general.autoSaveInterval, 30, 600);
+        general.autoSaveMaxMb = std::clamp(general.autoSaveMaxMb, 10, 1000);
 
         // Rounds to the nearest multiple of 5% and clamps to 10%..500% range.
         auto adjustSpeed = [](double value) { return std::clamp(util::RoundToMultiple(value, 0.05), 0.1, 5.0); };
@@ -874,6 +885,7 @@ SettingsLoadResult Settings::Load(const std::filesystem::path &path) {
         }
         Parse(tblGUI, "RememberWindowGeometry", gui.rememberWindowGeometry);
         Parse(tblGUI, "ShowMessages", gui.showMessages);
+        Parse(tblGUI, "ShowFullPathInMessages", gui.showFullPathInMessages);
         Parse(tblGUI, "ShowFrameRateOSD", gui.showFrameRateOSD);
         Parse(tblGUI, "FrameRateOSDPosition", gui.frameRateOSDPosition);
         Parse(tblGUI, "ShowSpeedIndicatorForAllSpeeds", gui.showSpeedIndicatorForAllSpeeds);
@@ -1222,6 +1234,9 @@ SettingsSaveResult Settings::Save() {
             {"PauseWhenUnfocused", general.pauseWhenUnfocused},
             {"CheckForUpdates", general.checkForUpdates},
             {"IncludeNightlyBuilds", general.includeNightlyBuilds},
+            {"AutoSave", general.autoSave},
+            {"AutoSaveInterval", general.autoSaveInterval},
+            {"AutoSaveMaxMb", general.autoSaveMaxMb},
 
             {"PathOverrides", toml::table{{
                 {"IPLROMImages", m_context.profile.GetPathOverride(ProfilePath::IPLROMImages).native()},
@@ -1241,6 +1256,7 @@ SettingsSaveResult Settings::Save() {
             {"UIScale", gui.uiScale.Get()},
             {"RememberWindowGeometry", gui.rememberWindowGeometry},
             {"ShowMessages", gui.showMessages},
+            {"ShowFullPathInMessages", gui.showFullPathInMessages},
             {"ShowFrameRateOSD", gui.showFrameRateOSD},
             {"FrameRateOSDPosition", ToTOML(gui.frameRateOSDPosition)},
             {"ShowSpeedIndicatorForAllSpeeds", gui.showSpeedIndicatorForAllSpeeds},

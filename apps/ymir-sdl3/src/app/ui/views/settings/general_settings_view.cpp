@@ -129,6 +129,24 @@ void GeneralSettingsView::Display() {
     // -----------------------------------------------------------------------------------------------------------------
 
     ImGui::PushFont(m_context.fonts.sansSerif.bold, m_context.fontSizes.large);
+    ImGui::SeparatorText("Autosave");
+    ImGui::PopFont();
+
+    MakeDirty(ImGui::Checkbox("Enable autosave", &settings.autoSave));
+    widgets::ExplanationTooltip("Automatically save the game state at a regular interval.",
+                                m_context.displayScale);
+
+    ImGui::BeginDisabled(!settings.autoSave);
+    MakeDirty(ImGui::SliderInt("Interval (seconds)", &settings.autoSaveInterval, 30, 600, "%d s", ImGuiSliderFlags_AlwaysClamp));
+    widgets::ExplanationTooltip("The interval between autosaves.", m_context.displayScale);
+
+    MakeDirty(ImGui::SliderInt("Max size (MB)", &settings.autoSaveMaxMb, 10, 1000, "%d MB", ImGuiSliderFlags_AlwaysClamp));
+    widgets::ExplanationTooltip("The maximum size of the autosave folder. When the limit is reached, the oldest save files will be deleted.", m_context.displayScale);
+    ImGui::EndDisabled();
+
+    // -----------------------------------------------------------------------------------------------------------------
+
+    ImGui::PushFont(m_context.fonts.sansSerif.bold, m_context.fontSizes.large);
     ImGui::SeparatorText("Updates");
     ImGui::PopFont();
 

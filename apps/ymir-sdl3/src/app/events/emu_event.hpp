@@ -34,6 +34,9 @@ struct EmuEvent {
         ReplaceInternalBackupMemory,
         ReplaceExternalBackupMemory,
 
+        SaveStateToPath,
+        LoadStateFromPath,
+
         RunFunction,
 
         ReceiveMidiInput,

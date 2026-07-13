@@ -58,6 +58,7 @@ private:
     util::Event m_emuProcessEvent{};
 
     std::chrono::steady_clock::time_point m_mouseHideTime;
+    std::chrono::steady_clock::time_point m_lastAutoSaveTime;
 
     struct Screenshot {
         std::vector<uint32> fb;
@@ -123,6 +124,7 @@ private:
     void SelectSaveStateSlot(size_t slot);
     void PersistSaveState(size_t slot);
     void WriteSaveStateMeta();
+    void ManageAutosaveRotation();
 
     void EnableRewindBuffer(bool enable);
     void ToggleRewindBuffer();

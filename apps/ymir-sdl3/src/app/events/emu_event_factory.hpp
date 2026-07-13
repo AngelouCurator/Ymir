@@ -72,6 +72,14 @@ inline EmuEvent ReplaceExternalBackupMemory(ymir::bup::BackupMemory &&bupMem) {
     return {.type = EmuEvent::Type::ReplaceExternalBackupMemory, .value = std::move(bupMem)};
 }
 
+inline EmuEvent SaveStateToPath(std::filesystem::path path) {
+    return {.type = EmuEvent::Type::SaveStateToPath, .value = std::move(path)};
+}
+
+inline EmuEvent LoadStateFromPath(std::filesystem::path path) {
+    return {.type = EmuEvent::Type::LoadStateFromPath, .value = std::move(path)};
+}
+
 inline EmuEvent RunFunction(std::function<void(SharedContext &)> &&fn) {
     return {.type = EmuEvent::Type::RunFunction, .value = std::move(fn)};
 }

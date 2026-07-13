@@ -83,6 +83,7 @@
 #include <ymir/ymir.hpp>
 
 #include <ymir/sys/saturn.hpp>
+#include <ymir/state/state.hpp>
 
 #include <ymir/db/game_db.hpp>
 
@@ -1615,6 +1616,7 @@ void App::RunEmulator() {
 
     auto t = clk::now();
     m_mouseHideTime = t;
+    m_lastAutoSaveTime = t;
 
     // Start emulator thread
     m_emuThread = std::thread([&] { EmulatorThread(); });
@@ -2423,6 +2425,38 @@ void App::RunEmulator() {
                     if (ImGui::BeginMenu("Load state")) {
                         drawSaveStatesList(false);
                         ImGui::Separator();
+                        if (ImGui::BeginMenu("Load from autosave")) {
+                            auto autosavePath = m_context.profile.GetPath(ProfilePath::SaveStates) / "autosave";
+                            const auto currentDiscHash = ymir::ToString(m_context.saturn.instance->GetDiscHash());
+                            if (std::filesystem::exists(autosavePath) && std::filesystem::is_directory(autosavePath)) {
+                                std::vector<std::filesystem::directory_entry> entries;
+                                for (const auto &entry : std::filesystem::directory_iterator(autosavePath)) {
+                                    if (entry.is_regular_file() && entry.path().extension() == ".savestate") {
+                                        entries.push_back(entry);
+                                    }
+                                }
+
+                                if (!entries.empty()) {
+                                    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+                                        return a.last_write_time() > b.last_write_time();
+                                    });
+
+                                    for (const auto &entry : entries) {
+                                        const auto fileName = entry.path().filename().string();
+                                        const bool isCurrentGame = fileName.starts_with("autosave-" + currentDiscHash + "-");
+                                        if (ImGui::MenuItem(fileName.c_str(), nullptr, false, isCurrentGame)) {
+                                            m_context.EnqueueEvent(
+                                                events::emu::LoadStateFromPath(entry.path().string()));
+                                        }
+                                    }
+                                } else {
+                                    ImGui::MenuItem("(empty)", nullptr, false, false);
+                                }
+                            } else {
+                                ImGui::MenuItem("(empty)", nullptr, false, false);
+                            }
+                            ImGui::EndMenu();
+                        }
                         drawCommonSaveStatesSection();
                         ImGui::EndMenu();
                     }
@@ -3462,6 +3496,61 @@ void App::EmulatorThread() {
                 m_context.DisplayMessage("Disc ejected");
                 break;
             }
+            case SaveStateToPath:
+            {
+                auto path = std::get<std::filesystem::path>(evt.value);
+                try {
+                    auto state = std::make_unique<ymir::state::State>();
+                    m_context.saturn.instance->SaveState(*state);
+                    std::ofstream out{path, std::ios::binary};
+                    if (!out) {
+                        m_context.DisplayMessage(fmt::format("Failed to save state to {}", path.filename()));
+                        break;
+                    }
+                    cereal::PortableBinaryOutputArchive archive{out};
+                    archive(*state);
+                    out.flush();
+                    if (!out) {
+                        m_context.DisplayMessage(fmt::format("Failed to save state to {}", path.filename()));
+                        break;
+                    }
+                    ManageAutosaveRotation();
+                    m_context.DisplayMessage(
+                        fmt::format("State saved to {}",
+                                    m_context.settings.gui.showFullPathInMessages ? path : path.filename()));
+                } catch (const std::exception &e) {
+                    devlog::warn<grp::base>("Could not save state to {}: {}", path, e.what());
+                    m_context.DisplayMessage(fmt::format("Failed to save state to {}", path.filename()));
+                }
+                break;
+            }
+            case LoadStateFromPath:
+            {
+                auto path = std::get<std::filesystem::path>(evt.value);
+                try {
+                    std::ifstream in{path, std::ios::binary};
+                    if (!in) {
+                        m_context.DisplayMessage(fmt::format("Failed to load state from {}", path.filename()));
+                        break;
+                    }
+                    cereal::PortableBinaryInputArchive archive{in};
+                    auto state = std::make_unique<ymir::state::State>();
+                    archive(*state);
+                    if (!state->ValidateDiscHash(m_context.saturn.GetDiscHash()) ||
+                        !state->ValidateIPLROMHash(m_context.saturn.instance->GetIPLHash()) ||
+                        !state->ValidateCDBlockROMHash(m_context.saturn.instance->SH1.GetROMHash()) ||
+                        !m_context.saturn.instance->LoadState(*state, true)) {
+                        m_context.DisplayMessage(fmt::format("State is not compatible with the current game: {}", path.filename()));
+                        break;
+                    }
+                    m_context.DisplayMessage(fmt::format("State loaded from {}",
+                                                         m_context.settings.gui.showFullPathInMessages ? path : path.filename()));
+                } catch (const std::exception &e) {
+                    devlog::warn<grp::base>("Could not load state from {}: {}", path, e.what());
+                    m_context.DisplayMessage(fmt::format("Failed to load state from {}", path.filename()));
+                }
+                break;
+            }
             case RemoveCartridge: //
             {
                 std::unique_lock lock{m_context.locks.cart};
@@ -3521,6 +3610,33 @@ void App::EmulatorThread() {
 
             if (doRunFrame) [[likely]] {
                 m_context.saturn.instance->RunFrame();
+            }
+
+            if (m_context.settings.general.autoSave && !m_context.paused) {
+                auto now = clk::now();
+                auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - m_lastAutoSaveTime).count();
+                if (elapsed >= m_context.settings.general.autoSaveInterval) {
+                    auto autosavePath = m_context.profile.GetPath(ProfilePath::SaveStates) / "autosave";
+                    std::error_code error;
+                    std::filesystem::create_directories(autosavePath, error);
+                    if (error) {
+                        devlog::warn<grp::base>("Could not create autosave directory {}: {}", autosavePath, error.message());
+                        m_lastAutoSaveTime = now;
+                        break;
+                    }
+
+                    auto localNow = util::to_local_time(std::chrono::system_clock::now());
+                    auto fracTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count() %
+                                    1000;
+                    auto statePath = autosavePath / fmt::format("autosave-{}-{:%Y%m%d}T{:%H%M%S}.{}.savestate",
+                                                                ymir::ToString(m_context.saturn.instance->GetDiscHash()), localNow,
+                                                                localNow, fracTime);
+
+                    m_context.EnqueueEvent(events::emu::SaveStateToPath(statePath));
+                    m_lastAutoSaveTime = now;
+                }
             }
 
             if (rewindEnabled && !m_context.rewinding) {
@@ -3606,7 +3722,9 @@ void App::ScreenshotThread() {
             stbi_write_png(fmt::format("{}", screenshotPath).c_str(), ssWidth, ssHeight, 4, scaledFB.data(),
                            ssWidth * sizeof(uint32));
 
-            m_context.DisplayMessage(fmt::format("Screenshot saved to {}", screenshotPath));
+            m_context.DisplayMessage(
+                fmt::format("Screenshot saved to {}",
+                            m_context.settings.gui.showFullPathInMessages ? screenshotPath : screenshotPath.filename()));
         }
     }
 }
@@ -4650,6 +4768,71 @@ void App::WriteSaveStateMeta() {
             fmt::format_to(iter, "L");
         }
         fmt::format_to(iter, "\n");
+    }
+}
+
+void App::ManageAutosaveRotation() {
+    auto &settings = m_context.settings.general;
+    if (!settings.autoSave) {
+        return;
+    }
+
+    auto autosavePath = m_context.profile.GetPath(ProfilePath::SaveStates) / "autosave";
+    std::error_code error;
+    if (!std::filesystem::exists(autosavePath, error) || error) {
+        return;
+    }
+
+    std::vector<std::filesystem::path> saveFiles;
+    uintmax_t totalSize = 0;
+    for (const auto &entry : std::filesystem::directory_iterator(autosavePath, error)) {
+        if (error) {
+            devlog::warn<grp::base>("Could not inspect autosave directory {}: {}", autosavePath, error.message());
+            return;
+        }
+        if (!entry.is_regular_file(error)) {
+            if (error) {
+                devlog::warn<grp::base>("Could not inspect autosave {}: {}", entry.path(), error.message());
+                error.clear();
+            }
+            continue;
+        }
+        if (entry.path().extension() == ".savestate") {
+            const auto fileSize = entry.file_size(error);
+            if (error) {
+                devlog::warn<grp::base>("Could not inspect autosave {}: {}", entry.path(), error.message());
+                error.clear();
+                continue;
+            }
+            saveFiles.push_back(entry.path());
+            totalSize += fileSize;
+        }
+    }
+
+    uintmax_t maxSize = static_cast<uintmax_t>(settings.autoSaveMaxMb) * 1024 * 1024;
+    if (totalSize < maxSize) {
+        return;
+    }
+
+    std::sort(saveFiles.begin(), saveFiles.end(), [](const auto &a, const auto &b) {
+        std::error_code errorA, errorB;
+        return std::filesystem::last_write_time(a, errorA) < std::filesystem::last_write_time(b, errorB);
+    });
+
+    size_t filesRemaining = saveFiles.size();
+    for (const auto &file : saveFiles) {
+        // Retain the newest autosave even if a single state is larger than the configured limit.
+        if (totalSize < maxSize || filesRemaining <= 1) {
+            break;
+        }
+        const auto fileSize = std::filesystem::file_size(file, error);
+        if (error || !std::filesystem::remove(file, error)) {
+            devlog::warn<grp::base>("Could not remove autosave {}: {}", file, error.message());
+            error.clear();
+            continue;
+        }
+        totalSize -= fileSize;
+        --filesRemaining;
     }
 }
 
